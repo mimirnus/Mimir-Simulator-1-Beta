@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Mimir Village Simulation</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #1d1510; font-family: system-ui, -apple-system, sans-serif;
+    color: #fff; touch-action: none;
+  }
+  #canvas { display: block; width: 100%; height: 100%; }
+  #hud {
+    position: fixed; top: 12px; left: 12px; z-index: 20;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    pointer-events: none;
+  }
+  .pill {
+    background: rgba(20, 15, 12, 0.72); border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(8px); border-radius: 999px; padding: 6px 12px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.2px;
+  }
+  #top-controls {
+    position: fixed; top: 12px; right: 12px; z-index: 25;
+    display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end;
+    max-width: 60vw;
+  }
+  button, label.btn {
+    background: rgba(30, 22, 18, 0.85); color: #fff;
+    border: 1px solid rgba(255, 105, 180, 0.45); border-radius: 10px;
+    padding: 7px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  button:active, label.btn:active { transform: scale(0.97); }
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 14px; height: 14px;
+    transform: translate(-50%, -50%); pointer-events: none; z-index: 15;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: rgba(255,255,255,0.88);
+    box-shadow: 0 0 4px rgba(0,0,0,0.8);
+  }
+  #crosshair::before { left: 6px; top: 0; width: 2px; height: 14px; }
+  #crosshair::after { top: 6px; left: 0; width: 14px; height: 2px; }
+  #joy-zone {
+    position: fixed; left: 18px; bottom: 18px; width: 126px; height: 126px;
+    border-radius: 50%; background: rgba(255,255,255,0.12);
+    border: 1px solid rgba(255,255,255,0.28); z-index: 22;
+  }
+  #joy-knob {
+    position: absolute; left: 41px; top: 41px; width: 44px; height: 44px;
+    border-radius: 50%; background: rgba(255,255,255,0.55); pointer-events: none;
+  }
+  #nut-btn {
+    position: fixed; right: 20px; bottom: 20px; width: 112px; height: 112px;
+    border-radius: 50%; background: radial-gradient(circle at 30% 30%, #ff99cc, #ff69b4 55%, #b83276);
+    border: 3px solid rgba(255,255,255,0.8); color: #190910;
+    font-size: 18px; font-weight: 900; letter-spacing: 1px; z-index: 24;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    box-shadow: 0 10px 26px rgba(255,105,180,0.45);
+  }
+  #audio-panel {
+    position: fixed; right: 12px; bottom: 146px; z-index: 25;
+    width: 248px; background: rgba(20, 15, 12, 0.86);
+    border: 1px solid rgba(255,105,180,0.35); border-radius: 14px;
+    padding: 10px; font-size: 11px; backdrop-filter: blur(10px);
+    display: none;
+  }
+  #audio-panel.open { display: block; }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+  .row input, .row select {
+    flex: 1; background: rgba(255,255,255,0.1); color: #fff;
+    border: 1px solid rgba(255,255,255,0.2); border-radius: 6px;
+    padding: 4px 6px; font-size: 11px;
+  }
+  #toast {
+    position: fixed; left: 50%; bottom: 156px; transform: translateX(-50%);
+    background: rgba(15, 12, 10, 0.9); border: 1px solid rgba(255,105,180,0.6);
+    padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    z-index: 40; opacity: 0; transition: opacity 0.2s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+  input[type="file"] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="crosshair"></div>
+
+<div id="hud">
+  <div class="pill">Mimir Hits: <span id="hit-count">0</span></div>
+  <div class="pill">Nut Pool: <span id="pool-status">Ready</span></div>
+  <div class="pill">Audio: <span id="audio-status">Synth</span></div>
+</div>
+
+<div id="top-controls">
+  <label class="btn">Load Mimir Photo<input id="photo-input" type="file" accept="image/*" /></label>
+  <label class="btn">Load Audio/MOV<input id="audio-input" type="file" accept="audio/*,video/mp4,video/quicktime,.mov,.mp4,.mp3,.wav,.m4a" /></label>
+  <button id="toggle-audio-panel" type="button">Audio Panel</button>
+  <button id="lock-btn" type="button">Lock Mouse</button>
+  <button id="clear-btn" type="button">Clear Blocks</button>
+</div>
+
+<div id="audio-panel">
+  <div style="font-weight:700;color:#ff99cc;">Mimir Voice (Web Audio Buffer)</div>
+  <div class="row">
+    <select id="audio-mode">
+      <option value="hit" selected>On Hit Mimir</option>
+      <option value="fire">On Nut Fire</option>
+      <option value="prox">Mob Proximity</option>
+      <option value="loop">Loop Always</option>
+    </select>
+    <button id="mute-btn" type="button">Mute</button>
+  </div>
+  <div class="row">
+    <label>Start</label><input id="trim-start" type="number" step="0.1" min="0" value="0.5" />
+    <label>End</label><input id="trim-end" type="number" step="0.1" min="0.2" value="12.5" />
+  </div>
+  <div class="row">
+    <label>Vol</label><input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.9" />
+  </div>
+</div>
+
+<div id="joy-zone"><div id="joy-knob"></div></div>
+<div id="nut-btn">NUT<br><span style="font-size:10px;font-weight:700;">SWIPE AIM</span></div>
+<div id="toast"></div>
+
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script>
+(function () {
+  const STORAGE_KEY = 'mimir_village_save_v1';
+  const state = {
+    hits: 0,
+    muted: false,
+    volume: 0.9,
+    mode: 'hit',
+    trimStart: 0.5,
+    trimEnd: 12.5,
+    mimirPhotoDataUrl: null
+  };
+
+  function loadSave() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      Object.assign(state, saved);
+    } catch (_) {}
+  }
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        hits: state.hits,
+        muted: state.muted,
+        volume: state.volume,
+        mode: state.mode,
+        trimStart: state.trimStart,
+        trimEnd: state.trimEnd,
+        mimirPhotoDataUrl: state.mimirPhotoDataUrl
+      }));
+    } catch (_) {}
+  }
+  loadSave();
+
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  let audioCtx = null;
+  let decodedBuffer = null;
+  let lastVoiceTime = 0;
+  let loopSource = null;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playSynthVoice() {
+    const ctx = ensureAudio();
+    if (!ctx || state.muted) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190 + Math.random() * 45, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(95, ctx.currentTime + 0.16);
+    gain.gain.setValueAtTime(0.22 * state.volume, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.19);
+  }
+
+  function triggerMimirVoice(force = false) {
+    const now = performance.now();
+    if (!force && now - lastVoiceTime < 280) return;
+    lastVoiceTime = now;
+    if (state.muted) return;
+    const ctx = ensureAudio();
+    if (!ctx || !decodedBuffer) {
+      playSynthVoice();
+      return;
+    }
+    const start = Math.max(0, Math.min(state.trimStart, decodedBuffer.duration - 0.1));
+    const end = Math.max(start + 0.1, Math.min(state.trimEnd, decodedBuffer.duration));
+    const src = ctx.createBufferSource();
+    src.buffer = decodedBuffer;
+    src.playbackRate.value = 0.96 + Math.random() * 0.08;
+    const gain = ctx.createGain();
+    gain.gain.value = state.volume * (0.9 + Math.random() * 0.15);
+    src.connect(gain).connect(ctx.destination);
+    src.start(0, start, end - start);
+  }
+
+  function restartLoopIfNeeded() {
+    if (loopSource) {
+      try { loopSource.stop(); } catch (_) {}
+      loopSource = null;
+    }
+    if (state.mode !== 'loop' || !decodedBuffer || state.muted) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const start = Math.max(0, Math.min(state.trimStart, decodedBuffer.duration - 0.1));
+    const end = Math.max(start + 0.1, Math.min(state.trimEnd, decodedBuffer.duration));
+    const src = ctx.createBufferSource();
+    src.buffer = decodedBuffer;
+    src.loop = true;
+    src.loopStart = start;
+    src.loopEnd = end;
+    const gain = ctx.createGain();
+    gain.gain.value = state.volume;
+    src.connect(gain).connect(ctx.destination);
+    src.start(0, start);
+    loopSource = src;
+  }
+
+  const canvas = document.getElementById('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xf2b47e);
+  scene.fog = new THREE.FogExp2(0xebb07d, 0.014);
+
+  const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 220);
+  const player = { pos: new THREE.Vector3(0, 2.2, 16), vel: new THREE.Vector3(), yaw: 0, pitch: 0, grounded: true };
+
+  const hemi = new THREE.HemisphereLight(0xffe7c7, 0x5c4632, 0.9);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffb86b, 1.6);
+  sun.position.set(28, 34, -22);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  scene.add(sun);
+
+  function makeBlockTex(baseHex, speckHex) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = baseHex;
+    g.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 180; i++) {
+      g.fillStyle = speckHex;
+      g.globalAlpha = 0.18 + Math.random() * 0.25;
+      g.fillRect((Math.random() * 8 | 0) * 8, (Math.random() * 8 | 0) * 8, 8, 8);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    return tex;
+  }
+
+  const grassTex = makeBlockTex('#6f9b4c', '#4f7533');
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(140, 140),
+    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.9 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const wallGeo = new THREE.BoxGeometry(1, 1, 1);
+  const wallMat = new THREE.MeshStandardMaterial({ map: makeBlockTex('#e7d5b8', '#c4ae8c') });
+  const roofMat = new THREE.MeshStandardMaterial({ map: makeBlockTex('#b85239', '#8a3723') });
+  const trunkMat = new THREE.MeshStandardMaterial({ map: makeBlockTex('#6e4a2e', '#4b301b') });
+  const leafMat = new THREE.MeshStandardMaterial({ map: makeBlockTex('#4d7c38', '#355925') });
+
+  const houseConfigs = [
+    [-12, 0, -10], [12, 0, -10], [-14, 0, 8], [14, 0, 8], [0, 0, -18], [18, 0, -2]
+  ];
+  const wallInstances = new THREE.InstancedMesh(wallGeo, wallMat, houseConfigs.length * 16);
+  const roofInstances = new THREE.InstancedMesh(wallGeo, roofMat, houseConfigs.length * 12);
+  let wi = 0, ri = 0;
+  const dummy = new THREE.Object3D();
+  houseConfigs.forEach(([hx, , hz]) => {
+    for (let x = -2; x <= 2; x++) {
+      for (let z = -2; z <= 2; z++) {
+        for (let y = 0; y < 3; y++) {
+          if (Math.abs(x) === 2 || Math.abs(z) === 2) {
+            if (x === 0 && z === 2 && y < 2) continue;
+            if (wi < wallInstances.count) {
+              dummy.position.set(hx + x, y + 0.5, hz + z);
+              dummy.scale.set(1, 1, 1);
+              dummy.updateMatrix();
+              wallInstances.setMatrixAt(wi++, dummy.matrix);
+            }
+          }
+        }
+      }
+    }
+    for (let layer = 0; layer < 3; layer++) {
+      const span = 3 - layer;
+      for (let x = -span; x <= span; x++) {
+        for (let z = -span; z <= span; z++) {
+          if (ri < roofInstances.count) {
+            dummy.position.set(hx + x, 3.5 + layer * 0.65, hz + z);
+            dummy.scale.set(1.05, 0.7, 1.05);
+            dummy.updateMatrix();
+            roofInstances.setMatrixAt(ri++, dummy.matrix);
+          }
+        }
+      }
+    }
+  });
+  wallInstances.count = wi;
+  roofInstances.count = ri;
+  wallInstances.castShadow = wallInstances.receiveShadow = true;
+  roofInstances.castShadow = true;
+  scene.add(wallInstances, roofInstances);
+
+  const fountainBase = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 1.1, 16), new THREE.MeshStandardMaterial({ color: 0xb8b0a4 }));
+  fountainBase.position.set(0, 0.55, 0);
+  scene.add(fountainBase);
+  const water = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.85, 16), new THREE.MeshStandardMaterial({ color: 0x4db8e8, transparent: true, opacity: 0.78 }));
+  water.position.set(0, 0.72, 0);
+  scene.add(water);
+
+  const treeCoords = [[-22, -16], [22, -16], [-24, 14], [24, 16], [-6, -26], [8, 22]];
+  treeCoords.forEach(([tx, tz]) => {
+    const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.2, 1.1), trunkMat);
+    trunk.position.set(tx, 2.1, tz);
+    trunk.castShadow = true;
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, 4.2), leafMat);
+    crown.position.set(tx, 5.2, tz);
+    crown.castShadow = true;
+    scene.add(trunk, crown);
+  });
+
+  function makeDefaultMimirTex() {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 320;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, 256, 320);
+    g.fillStyle = '#e6b89c';
+    g.beginPath(); g.ellipse(128, 130, 62, 76, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#2d1c14';
+    g.beginPath(); g.arc(104, 122, 8, 0, Math.PI * 2); g.arc(152, 122, 8, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#4a2b1d'; g.lineWidth = 6;
+    g.beginPath(); g.arc(128, 155, 22, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+    g.fillStyle = '#334257';
+    g.fillRect(62, 204, 132, 110);
+    return new THREE.CanvasTexture(c);
+  }
+
+  let mimirTex = makeDefaultMimirTex();
+  const mimirMat = new THREE.MeshBasicMaterial({ map: mimirTex, transparent: true, side: THREE.DoubleSide });
+  const mimirMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.4), mimirMat);
+  mimirMesh.position.set(0, 1.75, -7);
+  scene.add(mimirMesh);
+
+  function applyPhotoDataUrl(dataUrl) {
+    const img = new Image();
+    img.onload = () => {
+      const tex = new THREE.Texture(img);
+      tex.needsUpdate = true;
+      mimirMat.map = tex;
+      mimirMat.needsUpdate = true;
+      state.mimirPhotoDataUrl = dataUrl;
+      saveState();
+      toast('Mimir photo updated');
+    };
+    img.src = dataUrl;
+  }
+  if (state.mimirPhotoDataUrl) applyPhotoDataUrl(state.mimirPhotoDataUrl);
+
+  const launcherGroup = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b596, roughness: 0.65 });
+  const pinkMat = new THREE.MeshStandardMaterial({ color: 0xff69b4, roughness: 0.4 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.105, 1.12, 14), skinMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.set(0, 0, -0.45);
+  launcherGroup.add(body);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.14, 14), pinkMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0, -0.94);
+  launcherGroup.add(collar);
+
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.092, 0.18, 14), pinkMat);
+  tip.rotation.x = Math.PI / 2;
+  tip.position.set(0, 0, -1.08);
+  launcherGroup.add(tip);
+
+  launcherGroup.position.set(0.36, -0.34, -0.32);
+  camera.add(launcherGroup);
+  scene.add(camera);
+
+  const POOL_SIZE = 80;
+  const projGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+  const projMat = new THREE.MeshStandardMaterial({ color: 0xfff5f9, roughness: 0.35 });
+  const projPool = [];
+  for (let i = 0; i < POOL_SIZE; i++) {
+    const m = new THREE.Mesh(projGeo, projMat);
+    m.visible = false;
+    scene.add(m);
+    projPool.push({ mesh: m, vel: new THREE.Vector3(), active: false, life: 0 });
+  }
+  let poolCursor = 0;
+  let recoil = 0;
+  let hitFlash = 0;
+
+  function fireNut() {
+    ensureAudio();
+    const p = projPool[poolCursor];
+    poolCursor = (poolCursor + 1) % POOL_SIZE;
+    const muzzleWorld = new THREE.Vector3(0, 0, -1.16);
+    tip.getWorldPosition(muzzleWorld);
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    p.mesh.position.copy(muzzleWorld);
+    p.vel.copy(dir).multiplyScalar(44);
+    p.active = true;
+    p.life = 3.2;
+    p.mesh.visible = true;
+    recoil = 0.16;
+    if (state.mode === 'fire') triggerMimirVoice(true);
+  }
+
+  const keys = {};
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (e.code === 'Space' && player.grounded) { player.vel.y = 8.2; player.grounded = false; }
+    if (e.code === 'KeyF' || e.code === 'KeyE') fireNut();
+  });
+  window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+  let draggingLook = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      if (document.pointerLockElement === canvas) { fireNut(); return; }
+      draggingLook = true; lastX = e.clientX; lastY = e.clientY;
+    }
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (document.pointerLockElement === canvas) {
+      player.yaw -= e.movementX * 0.0025;
+      player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - e.movementY * 0.0025));
+      return;
+    }
+    if (!draggingLook) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    player.yaw -= dx * 0.0042;
+    player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - dy * 0.0042));
+  });
+  window.addEventListener('pointerup', () => { draggingLook = false; });
+
+  const joyZone = document.getElementById('joy-zone');
+  const joyKnob = document.getElementById('joy-knob');
+  let joyId = null, joyMove = { x: 0, y: 0 };
+  joyZone.addEventListener('pointerdown', (e) => { joyId = e.pointerId; updateJoy(e); });
+  window.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) updateJoy(e); });
+  function endJoy(e) {
+    if (e.pointerId === joyId) {
+      joyId = null; joyMove.x = joyMove.y = 0;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+    }
+  }
+  window.addEventListener('pointerup', endJoy);
+  window.addEventListener('pointercancel', endJoy);
+  function updateJoy(e) {
+    const r = joyZone.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const maxR = r.width * 0.42;
+    const len = Math.hypot(dx, dy);
+    if (len > maxR) { dx = (dx / len) * maxR; dy = (dy / len) * maxR; }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyMove.x = dx / maxR; joyMove.y = dy / maxR;
+  }
+
+  const nutBtn = document.getElementById('nut-btn');
+  let nutPointerId = null, nutLastX = 0, nutLastY = 0, nutRepeatTimer = null;
+  nutBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    nutPointerId = e.pointerId;
+    nutLastX = e.clientX; nutLastY = e.clientY;
+    nutBtn.setPointerCapture(e.pointerId);
+    fireNut();
+    clearInterval(nutRepeatTimer);
+    nutRepeatTimer = setInterval(fireNut, 180);
+  });
+  nutBtn.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== nutPointerId) return;
+    const dx = e.clientX - nutLastX, dy = e.clientY - nutLastY;
+    nutLastX = e.clientX; nutLastY = e.clientY;
+    player.yaw -= dx * 0.0055;
+    player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - dy * 0.0055));
+  });
+  function releaseNut(e) {
+    if (e.pointerId === nutPointerId) {
+      nutPointerId = null;
+      clearInterval(nutRepeatTimer);
+    }
+  }
+  nutBtn.addEventListener('pointerup', releaseNut);
+  nutBtn.addEventListener('pointercancel', releaseNut);
+
+  const hitCountEl = document.getElementById('hit-count');
+  const audioStatusEl = document.getElementById('audio-status');
+  const trimStartEl = document.getElementById('trim-start');
+  const trimEndEl = document.getElementById('trim-end');
+  const modeEl = document.getElementById('audio-mode');
+  const volEl = document.getElementById('vol-slider');
+  const muteBtn = document.getElementById('mute-btn');
+
+  hitCountEl.textContent = state.hits;
+  trimStartEl.value = state.trimStart;
+  trimEndEl.value = state.trimEnd;
+  modeEl.value = state.mode;
+  volEl.value = state.volume;
+  muteBtn.textContent = state.muted ? 'Unmute' : 'Mute';
+
+  document.getElementById('toggle-audio-panel').onclick = () => {
+    document.getElementById('audio-panel').classList.toggle('open');
+  };
+  document.getElementById('lock-btn').onclick = () => {
+    if (canvas.requestPointerLock) canvas.requestPointerLock();
+  };
+  document.getElementById('clear-btn').onclick = () => {
+    projPool.forEach(p => { p.active = false; p.mesh.visible = false; });
+    toast('Cleared blocks');
+  };
+  muteBtn.onclick = () => {
+    state.muted = !state.muted;
+    muteBtn.textContent = state.muted ? 'Unmute' : 'Mute';
+    saveState();
+    restartLoopIfNeeded();
+  };
+  modeEl.onchange = () => { state.mode = modeEl.value; saveState(); restartLoopIfNeeded(); };
+  trimStartEl.onchange = () => { state.trimStart = parseFloat(trimStartEl.value) || 0; saveState(); restartLoopIfNeeded(); };
+  trimEndEl.onchange = () => { state.trimEnd = parseFloat(trimEndEl.value) || 12.5; saveState(); restartLoopIfNeeded(); };
+  volEl.oninput = () => { state.volume = parseFloat(volEl.value); saveState(); };
+
+  document.getElementById('photo-input').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => applyPhotoDataUrl(reader.result);
+    reader.readAsDataURL(f);
+  });
+
+  document.getElementById('audio-input').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const ctx = ensureAudio();
+      const arr = await f.arrayBuffer();
+      decodedBuffer = await ctx.decodeAudioData(arr);
+      audioStatusEl.textContent = f.name.slice(0, 14);
+      toast('Loaded Mimir voice buffer');
+      restartLoopIfNeeded();
+    } catch (_) {
+      toast('Could not decode audio, using synth');
+    }
+  });
+
+  window.addEventListener('paste', (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = () => applyPhotoDataUrl(reader.result);
+        reader.readAsDataURL(it.getAsFile());
+      }
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  let prev = performance.now();
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min((now - prev) / 1000, 0.05);
+    prev = now;
+
+    let forward = joyMove.y;
+    let right = joyMove.x;
+    if (keys['KeyW'] || keys['ArrowUp']) forward -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) forward += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) right -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) right += 1;
+
+    const moveVec = new THREE.Vector3(right, 0, forward);
+    if (moveVec.lengthSq() > 0) {
+      moveVec.normalize().multiplyScalar(8.5 * dt);
+      moveVec.applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
+      player.pos.add(moveVec);
+    }
+
+    player.vel.y -= 21 * dt;
+    player.pos.y += player.vel.y * dt;
+    if (player.pos.y <= 2.2) { player.pos.y = 2.2; player.vel.y = 0; player.grounded = true; }
+
+    camera.position.copy(player.pos);
+    const euler = new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ');
+    camera.quaternion.setFromEuler(euler);
+
+    recoil = Math.max(0, recoil - dt * 0.9);
+    launcherGroup.position.z = -0.32 + recoil;
+    launcherGroup.rotation.x = recoil * 0.55;
+
+    mimirMesh.position.y = 1.75 + Math.sin(now * 0.003) * 0.14;
+    mimirMesh.lookAt(camera.position.x, mimirMesh.position.y, camera.position.z);
+    if (hitFlash > 0) {
+      hitFlash = Math.max(0, hitFlash - dt * 4);
+      mimirMat.color.setRGB(1, 0.45 + (1 - hitFlash) * 0.55, 0.72 + (1 - hitFlash) * 0.28);
+    } else {
+      mimirMat.color.setRGB(1, 1, 1);
+    }
+
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const p = projPool[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      p.vel.y -= 7.5 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += 6 * dt;
+      p.mesh.rotation.y += 6 * dt;
+
+      if (p.mesh.position.distanceTo(mimirMesh.position) < 2.15) {
+        p.active = false;
+        p.mesh.visible = false;
+        state.hits += 1;
+        hitCountEl.textContent = state.hits;
+        hitFlash = 1;
+        saveState();
+        if (state.mode === 'hit') triggerMimirVoice(false);
+      } else if (p.life <= 0 || p.mesh.position.y < 0.12) {
+        p.active = false;
+        p.mesh.visible = false;
+      }
+    }
+
+    water.position.y = 0.72 + Math.sin(now * 0.005) * 0.05;
+
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html> this?
